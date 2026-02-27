@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Mirror">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<title>Mirror</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #000;
+    overflow: hidden;
+  }
+
+  #container {
+    position: fixed;
+    inset: 0;
+    background: #000;
+  }
+
+  video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+    display: block;
+  }
+
+  #mirror-overlay {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 2;
+    background:
+      linear-gradient(
+        135deg,
+        rgba(255,255,255,0.08) 0%,
+        rgba(255,255,255,0.0) 30%,
+        rgba(255,255,255,0.04) 60%,
+        rgba(255,255,255,0.0) 80%,
+        rgba(255,255,255,0.06) 100%
+      );
+    box-shadow: inset 0 0 120px rgba(200,220,255,0.04);
+  }
+
+  #vignette {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+    background: radial-gradient(
+      ellipse at center,
+      transparent 70%,
+      rgba(0,0,0,0.35) 100%
+    );
+  }
+
+  #glint {
+    position: fixed;
+    width: 60%;
+    height: 35%;
+    top: -10%;
+    left: -5%;
+    pointer-events: none;
+    z-index: 4;
+    background: linear-gradient(
+      160deg,
+      rgba(255,255,255,0.055) 0%,
+      transparent 60%
+    );
+    border-radius: 50%;
+    filter: blur(18px);
+    animation: glintMove 8s ease-in-out infinite alternate;
+  }
+
+  @keyframes glintMove {
+    0%   { transform: translate(0, 0) rotate(-5deg); opacity: 0.8; }
+    50%  { transform: translate(8%, 5%) rotate(3deg); opacity: 1; }
+    100% { transform: translate(-4%, 10%) rotate(-8deg); opacity: 0.6; }
+  }
+
+  #ui {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+    color: #ccc;
+    font-family: 'Georgia', serif;
+    font-size: 1rem;
+    text-align: center;
+    padding: 2rem;
+    gap: 1.5rem;
+    background: #000;
+    transition: opacity 0.6s ease;
+  }
+
+  #ui.hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  #ui p {
+    font-size: 0.85rem;
+    color: #777;
+    letter-spacing: 0.05em;
+    line-height: 1.6;
+  }
+
+  #startBtn {
+    background: none;
+    border: 1px solid #444;
+    color: #aaa;
+    padding: 0.7rem 2rem;
+    font-family: inherit;
+    font-size: 0.9rem;
+    letter-spacing: 0.12em;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s;
+  }
+
+  #startBtn:hover {
+    border-color: #aaa;
+    color: #eee;
+  }
+
+  #errorMsg {
+    color: #a55;
+    font-size: 0.8rem;
+    display: none;
+  }
+
+  #installBtn {
+    background: none;
+    border: 1px solid #333;
+    color: #666;
+    padding: 0.5rem 1.5rem;
+    font-family: inherit;
+    font-size: 0.75rem;
+    letter-spacing: 0.1em;
+    cursor: pointer;
+    display: none;
+  }
+</style>
+</head>
+<body>
+
+<div id="container">
+  <video id="video" autoplay playsinline muted></video>
+  <div id="mirror-overlay"></div>
+  <div id="vignette"></div>
+  <div id="glint"></div>
+</div>
+
+<div id="ui">
+  <p style="color:#888;font-size:0.75rem;letter-spacing:0.2em;text-transform:uppercase;">Mirror</p>
+  <button id="startBtn">Activate</button>
+  <p>Camera access is needed to use this as a mirror. No video is recorded or stored.</p>
+  <button id="installBtn">Install as App</button>
+  <span id="errorMsg"></span>
+</div>
+
+<script>
+  const video = document.getElementById('video');
+  const ui = document.getElementById('ui');
+  const startBtn = document.getElementById('startBtn');
+  const errorMsg = document.getElementById('errorMsg');
+  const installBtn = document.getElementById('installBtn');
+
+  // Register service worker for PWA
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  // Handle install prompt
+  let deferredPrompt;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    installBtn.style.display = 'block';
+  });
+
+  installBtn.addEventListener('click', async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      installBtn.style.display = 'none';
+    }
+  });
+
+  async function startMirror() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: window.screen.width * window.devicePixelRatio },
+          height: { ideal: window.screen.height * window.devicePixelRatio }
+        },
+        audio: false
+      });
+
+      video.srcObject = stream;
+      video.onloadedmetadata = () => {
+        video.play();
+        ui.classList.add('hidden');
+
+        if (document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+
+        if ('wakeLock' in navigator) {
+          navigator.wakeLock.request('screen').catch(() => {});
+        }
+      };
+    } catch (err) {
+      errorMsg.style.display = 'block';
+      if (err.name === 'NotAllowedError') {
+        errorMsg.textContent = 'Camera permission denied. Please allow access and try again.';
+      } else if (err.name === 'NotFoundError') {
+        errorMsg.textContent = 'No front camera found on this device.';
+      } else {
+        errorMsg.textContent = `Could not access camera: ${err.message}`;
+      }
+    }
+  }
+
+  startBtn.addEventListener('click', startMirror);
+
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
+    .then(stream => {
+      video.srcObject = stream;
+      video.onloadedmetadata = () => {
+        video.play();
+        ui.classList.add('hidden');
+        if ('wakeLock' in navigator) navigator.wakeLock.request('screen').catch(() => {});
+      };
+    })
+    .catch(() => {});
+</script>
+</body>
+</html>
